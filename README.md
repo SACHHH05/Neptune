@@ -1,6 +1,4 @@
 # Neptune
-Built by Sachiin Megarajan with Codex as a coding and learning assistant.
-
 Neptune is a learning project to build a small Transformer language model from scratch.
 
 ## Inspect TinyStories
