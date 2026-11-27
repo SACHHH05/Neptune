@@ -43,3 +43,20 @@ The tokenizer learns common sequences of bytes from the 10,000 stories in `data/
 The saved `tokenizer/tokenizer.json` contains the vocabulary and BPE merge rules. Reloading it gave **4,096 tokens**, including `<|endoftext|>` at **ID 0**. This token is reserved for a later step. Encoding a story leaves its boundaries as written.
 
 The example sentence encoded to 21 pieces and decoded exactly. The newline and repeated-space example and the multilingual example with emoji also passed exact round-trip checks. In the printed pieces, `ĠI` represents a space followed by `I`. ByteLevel uses visible symbols such as `Ġ` for a space byte and `Ċ` for a newline byte. Its decoder restores the original text.
+
+## Encode the dataset
+
+From the project root, run
+
+```sh
+.venv/bin/python encode_data.py
+```
+
+The encoder loads the saved tokenizer and processes each JSONL split in order, one story at a time. It writes a headerless sequence of little-endian unsigned 16-bit token IDs (NumPy dtype `<u2`) to `data/train.bin` and `data/val.bin`. Each story ends with one explicitly appended `<|endoftext|>` ID (0). Each ID is checked before conversion.
+
+| Split | Stories | Total tokens | Mean length | Median length | 95th percentile | Over 256 tokens | File size (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Training | 10,000 | 2,229,563 | 221.96 | 193 | 451 | 18.43% | 4,459,126 |
+| Validation | 1,000 | 212,740 | 211.74 | 191 | 400.65 | 15.90% | 425,480 |
+
+Total tokens include the boundary IDs. Story-length statistics exclude them and use linear interpolation for the 95th percentile. Before renaming each temporary file, the encoder verified its size was exactly two bytes per token and used a read-only NumPy memmap to recover the first story, check its boundary, and compare its decoded text with the original JSONL text.
