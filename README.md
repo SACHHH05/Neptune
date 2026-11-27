@@ -1,4 +1,5 @@
 # Neptune
+Built by Sachiin Megarajan with Codex as a coding and learning assistant.
 
 Neptune is a learning project to build a small Transformer language model from scratch.
 
@@ -60,3 +61,11 @@ The encoder loads the saved tokenizer and processes each JSONL split in order, o
 | Validation | 1,000 | 212,740 | 211.74 | 191 | 400.65 | 15.90% | 425,480 |
 
 Total tokens include the boundary IDs. Story-length statistics exclude them and use linear interpolation for the 95th percentile. Before renaming each temporary file, the encoder verified its size was exactly two bytes per token and used a read-only NumPy memmap to recover the first story, check its boundary, and compare its decoded text with the original JSONL text.
+
+## Sample a training batch
+
+```sh
+.venv/bin/python batches.py
+```
+
+The demo opens both binary splits as read-only memory maps and uses seed 42 to sample eight training windows. Each window contains 257 consecutive tokens. The first 256 form the input and the last 256 form its next-token targets. The script previews the first eight IDs of each and checks the shift across the whole batch.
