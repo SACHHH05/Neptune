@@ -69,3 +69,13 @@ Total tokens include the boundary IDs. Story-length statistics exclude them and 
 ```
 
 The demo opens both binary splits as read-only memory maps and uses seed 42 to sample eight training windows. Each window contains 257 consecutive tokens. The first 256 form the input and the last 256 form its next-token targets. The script previews the first eight IDs of each and checks the shift across the whole batch.
+
+## Embed a training batch
+
+```sh
+.venv/bin/python model.py
+```
+
+For each token, Neptune adds two vectors. One is looked up by token ID and the other by position in the sequence. The output shape `(8, 256, 256)` means **8 sequences** in the batch, **256 token positions** per sequence, and **256 numbers** representing the token at each position. Shorter sequences use fewer positions and keep the same vector size.
+
+The demo uses MPS when available and otherwise runs on the CPU.
