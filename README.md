@@ -79,3 +79,36 @@ The demo opens both binary splits as read-only memory maps and uses seed 42 to s
 For each token, Neptune adds two vectors. One is looked up by token ID and the other by position in the sequence. The output shape `(8, 256, 256)` means **8 sequences** in the batch, **256 token positions** per sequence, and **256 numbers** representing the token at each position. Shorter sequences use fewer positions and keep the same vector size.
 
 The demo uses MPS when available and otherwise runs on the CPU.
+
+## Inspect one causal attention head
+
+The same `.venv/bin/python model.py` demo takes the first four token positions from one sampled sequence. Each row of its attention matrix belongs to one position. Each column shows how much that position uses the value vector of another token. For example, the second token can use the first and second tokens, while the third and fourth are still in its future.
+
+The head compares queries with keys and divides the scores by the square root of 64. Before softmax, a causal mask sets each future score to negative infinity. Softmax turns those scores into zeros and gives each row a total weight of one. The head uses these weights to average the 64-dimensional value vectors available at each position.
+
+## Combine four attention heads
+
+Run `.venv/bin/python model.py` to see four independent causal heads read the same embedded batch. Each head produces 64 values per position. Joining them end to end gives 256 values, and a learned linear projection mixes those values at each position. The input, joined heads, and final output all have shape `(8, 256, 256)`.
+
+The demo checks that all outputs are finite. It then changes the last 128 token IDs in every sequence and checks that the first 128 outputs still match. Each head masks future positions, and the projection mixes only values from the same position.
+
+## Apply the feed-forward network
+
+The feed-forward network takes the 256 values that attention produced for each token, expands them to 1,024 values, applies the nonlinear GELU activation, and projects them back to 256. Every position uses the same weights and is processed independently. Run `.venv/bin/python model.py` to see the input and output shapes and check that changing one token’s input affects only its own output.
+
+## Run one Transformer block
+
+The block updates each token vector twice. Each step normalizes the 256 features of each token before computing an update.
+
+1. `x = x + attention(norm1(x))`. Attention reads the normalized vectors and gathers context from the current and earlier tokens. Add that context to the original vectors.
+2. `x = x + feed_forward(norm2(x))`. A second, independent layer normalizes the updated vectors. The feed-forward network computes a change for each token, which is added to its vector from step 1.
+
+These residual additions keep a direct path for the incoming features. Each update has the same shape as its input so that every value is added to the corresponding feature of the same token and batch item. Run `.venv/bin/python model.py` to check the shape, finite outputs, and causal behavior on a four-token sequence and a full batch.
+
+## Run the complete language model
+
+`NeptuneModel` adds token and position embeddings, passes the 256-dimensional vectors through four independent Transformer blocks in sequence, then applies a final layer normalization and a linear vocabulary projection. It accepts sequences of up to 256 tokens. At each position it returns 4,096 logits, one raw score for each possible next vocabulary token.
+
+Use `logits = model(inputs)` for scores alone. With `logits, loss = model(inputs, targets)`, cross-entropy uses the raw scores and the next-token targets supplied by the batch sampler. The scalar loss averages over all positions in the batch.
+
+Running `.venv/bin/python model.py` on CPU with seed 42 gave input and target shapes of `(2, 16)`, logits of shape `(2, 16, 4096)`, **5,323,264 trainable parameters**, and an initial loss of **8.473360**. All logits and the loss were finite. In evaluation mode, changing the last eight input IDs in both sequences preserved the first eight positions’ logits within numerical tolerance.
