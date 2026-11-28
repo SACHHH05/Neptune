@@ -51,7 +51,7 @@ def validate_stream(model, tokens, length, batch_size, device, step):
     return total / count
 
 
-def run(source, steps, full_validation=False):
+def run(source, steps, full_validation=False, train_bin=Path('data/train.bin'), checkpoint_out=None):
     start = time.perf_counter()
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     saved = torch.load(source, map_location="cpu", weights_only=True) if source else {}
@@ -69,12 +69,16 @@ def run(source, steps, full_validation=False):
             raise ValueError("Full-validation continuation requires a resumable checkpoint")
         settings.update(eval_every=500, validation="full", patience=3)
         checkpoint = Path("checkpoints/full_best.pt")
+    if checkpoint_out is not None:
+        checkpoint = checkpoint_out
+    if source and checkpoint.resolve() == source.resolve():
+        raise ValueError("Checkpoint output must differ from resume checkpoint")
     checkpoint.parent.mkdir(exist_ok=True)
     torch.manual_seed(settings["torch_seed"])
     train_rng = np.random.default_rng(settings["train_seed"])
     val_rng = np.random.default_rng(settings["val_seed"])
     batch_size, length = settings["batch_size"], settings["context_length"]
-    train = np.memmap("data/train.bin", dtype=TOKEN_DTYPE, mode="r")
+    train = np.memmap(train_bin, dtype=TOKEN_DTYPE, mode="r")
     val = np.memmap("data/val.bin", dtype=TOKEN_DTYPE, mode="r")
     # Rebuild the identical evaluation windows from their dedicated seed.
     val_batches = []
@@ -144,12 +148,14 @@ def main():
     parser.add_argument("--resume", type=Path, help="Continue from a local Neptune checkpoint.")
     parser.add_argument("--steps", type=int, help="Number of additional updates.")
     parser.add_argument("--full-validation", action="store_true", help="Check the full stream every 500 updates, with patience 3.")
+    parser.add_argument("--train-bin", type=Path, default=Path("data/train.bin"))
+    parser.add_argument("--checkpoint-out", type=Path)
     args = parser.parse_args()
     steps = args.steps if args.steps is not None else (1000 if args.resume else 100)
     if steps < 1:
         parser.error("--steps must be positive")
     try:
-        run(args.resume, steps, args.full_validation)
+        run(args.resume, steps, args.full_validation, args.train_bin, args.checkpoint_out)
     except RuntimeError as exc:
         if "out of memory" in str(exc).lower():
             raise SystemExit(f"Training stopped: device out of memory. {exc}") from exc
