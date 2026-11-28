@@ -245,3 +245,54 @@ The boy smiled and said that also were looking at the frog tried to build. They 
 ```
 
 Compared with the pilot’s “verysakes” opening, “there was a little boy named Timmy” reads like a story opening. The newer samples also use dialogue and sentence boundaries, but characters and events drift: Timmy gives way to Lily, the key disappears, and the fox gives way to a boy and a frog. Two prompts produce “the frog tried to build.” Three short samples at one seed show specific changes in phrasing and repetition. Broader story quality remains unmeasured.
+
+## Continue training with full-stream validation
+
+```sh
+set -o pipefail
+.venv/bin/python train.py --resume checkpoints/extended_best.pt --steps 4000 --full-validation | tee checkpoints/full.log
+```
+
+The MPS run restored the step-1,100 weights, AdamW state, NumPy training generator, and PyTorch CPU and MPS random states. It kept the existing batch size (8), context length (256), learning rate (0.0003), and gradient clipping norm (1.0). Every 500 additional updates it evaluated all 212,739 next-token targets using the windowing method above, including the last three targets. A strictly lower mean loss saves a new best to `checkpoints/full_best.pt`. Three consecutive checks without improvement stop the run.
+
+| Total step | Training batch loss | Full validation loss | Elapsed seconds |
+| ---: | ---: | ---: | ---: |
+| 1100 | — | 3.787474 | 1.27 |
+| 1600 | 3.570065 | 3.564659 | 13.53 |
+| 2100 | 3.149242 | 3.402492 | 25.64 |
+| 2600 | 3.224882 | 3.278572 | 37.98 |
+| 3100 | 3.197868 | 3.175752 | 50.25 |
+| 3600 | 2.852672 | 3.094749 | 62.42 |
+| 4100 | 2.914826 | 3.028533 | 74.97 |
+| 4600 | 2.787122 | 2.971569 | 87.28 |
+| 5100 | 2.838360 | 2.920112 | 99.60 |
+
+The run completed 4,000 additional updates in 99.71 seconds. The best checkpoint was step 5,100 with full-stream loss 2.920112. It reached the update limit.
+
+```sh
+.venv/bin/python generate.py --checkpoint checkpoints/full_best.pt --prompt "Once upon a time" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+Once upon a time, there was a little boy named Timmy. Timmy loved to play with his toys and drawings. One day, Timmy and his parents were playing hide and seek and seekan. Timmy learned that sometimes
+```
+
+```sh
+.venv/bin/python generate.py --checkpoint checkpoints/full_best.pt --prompt "Lily found a key" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+Lily found a key in the table. It is a place with many treasures on the floor. Lily and Ben are kids. They have fun and put the card.
+
+"Look, mom, the firework!
+```
+
+```sh
+.venv/bin/python generate.py --checkpoint checkpoints/full_best.pt --prompt "The little fox" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+The little fox laughed and protected with his tail.
+```
+
+With the same prompts and sampling settings, the new Timmy continuation keeps Timmy as the main character across several sentences. At step 1,100 it switched to Lily. The later sample still repeats “seek” and produces “seekan.” The key prompt now places the key in a scene with treasure, but drifts to a card and a firework. The fox prompt gives the fox an action and ends after one sentence, where the earlier sample switched to a boy and a frog. “Protected with his tail” leaves the object unclear. These are three short samples at one seed.
