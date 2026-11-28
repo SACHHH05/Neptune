@@ -19,6 +19,19 @@ def sample_batch(tokens, batch_size, context_length, rng):
     return batch[:, :-1], batch[:, 1:]
 
 
+def sample_ending_batch(tokens, boundaries, batch_size, context_length, rng):
+    if batch_size % 2:
+        raise ValueError("Ending batches need an even batch size")
+    focused = batch_size // 2
+    endings = rng.choice(boundaries, size=focused)
+    starts = endings - context_length
+    windows = np.stack([tokens[start:end + 1] for start, end in zip(starts, endings)])
+    focused_batch = torch.from_numpy(windows.astype(np.int64))
+    random_x, random_y = sample_batch(tokens, focused, context_length, rng)
+    return (torch.cat((focused_batch[:, :-1], random_x)),
+            torch.cat((focused_batch[:, 1:], random_y)))
+
+
 def main():
     splits = {
         split: np.memmap(f"data/{split}.bin", dtype=TOKEN_DTYPE, mode="r")

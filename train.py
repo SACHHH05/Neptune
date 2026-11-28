@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import torch
 
-from batches import sample_batch
+from batches import sample_batch, sample_ending_batch
 from encode_data import TOKEN_DTYPE
 from model import NeptuneModel
 
@@ -51,7 +51,8 @@ def validate_stream(model, tokens, length, batch_size, device, step):
     return total / count
 
 
-def run(source, steps, full_validation=False, train_bin=Path('data/train.bin'), checkpoint_out=None):
+def run(source, steps, full_validation=False, train_bin=Path('data/train.bin'),
+        checkpoint_out=None, ending_focus=False):
     start = time.perf_counter()
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     saved = torch.load(source, map_location="cpu", weights_only=True) if source else {}
@@ -69,6 +70,8 @@ def run(source, steps, full_validation=False, train_bin=Path('data/train.bin'), 
             raise ValueError("Full-validation continuation requires a resumable checkpoint")
         settings.update(eval_every=500, validation="full", patience=3)
         checkpoint = Path("checkpoints/full_best.pt")
+    if ending_focus:
+        settings["ending_focus"] = True
     if checkpoint_out is not None:
         checkpoint = checkpoint_out
     if source and checkpoint.resolve() == source.resolve():
@@ -79,6 +82,12 @@ def run(source, steps, full_validation=False, train_bin=Path('data/train.bin'), 
     val_rng = np.random.default_rng(settings["val_seed"])
     batch_size, length = settings["batch_size"], settings["context_length"]
     train = np.memmap(train_bin, dtype=TOKEN_DTYPE, mode="r")
+    boundaries = None
+    if ending_focus:
+        boundaries = np.flatnonzero(train == 0)
+        boundaries = boundaries[boundaries >= length]
+        if not len(boundaries):
+            raise ValueError("Training stream has no usable story boundaries")
     val = np.memmap("data/val.bin", dtype=TOKEN_DTYPE, mode="r")
     # Rebuild the identical evaluation windows from their dedicated seed.
     val_batches = []
@@ -105,7 +114,10 @@ def run(source, steps, full_validation=False, train_bin=Path('data/train.bin'), 
     for step in range(start_step, start_step + steps + 1):
         if step > start_step:
             model.train()
-            x, y = sample_batch(train, batch_size, length, train_rng)
+            if ending_focus:
+                x, y = sample_ending_batch(train, boundaries, batch_size, length, train_rng)
+            else:
+                x, y = sample_batch(train, batch_size, length, train_rng)
             optimizer.zero_grad(set_to_none=True)
             loss = checked_loss(model, (x.to(device), y.to(device)), "training", step)
             loss.backward()
@@ -150,12 +162,15 @@ def main():
     parser.add_argument("--full-validation", action="store_true", help="Check the full stream every 500 updates, with patience 3.")
     parser.add_argument("--train-bin", type=Path, default=Path("data/train.bin"))
     parser.add_argument("--checkpoint-out", type=Path)
+    parser.add_argument("--ending-focus", action="store_true",
+                        help="End half of each batch at a story boundary.")
     args = parser.parse_args()
     steps = args.steps if args.steps is not None else (1000 if args.resume else 100)
     if steps < 1:
         parser.error("--steps must be positive")
     try:
-        run(args.resume, steps, args.full_validation, args.train_bin, args.checkpoint_out)
+        run(args.resume, steps, args.full_validation, args.train_bin,
+            args.checkpoint_out, args.ending_focus)
     except RuntimeError as exc:
         if "out of memory" in str(exc).lower():
             raise SystemExit(f"Training stopped: device out of memory. {exc}") from exc
