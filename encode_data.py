@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -43,6 +44,13 @@ def encode_split(source, tokenizer, end_id):
             raise ValueError(f"No stories found in {source}")
         total_tokens = sum(lengths) + len(lengths)
         verify_file(temporary, total_tokens, first_text, lengths[0], tokenizer, end_id)
+        if source.resolve() == Path("data/train_100k.jsonl").resolve():
+            if len(lengths) != 100_000:
+                raise ValueError("Expected exactly 100,000 training stories")
+            prefix = Path("data/train.bin").read_bytes()
+            with temporary.open("rb") as stream:
+                if stream.read(len(prefix)) != prefix:
+                    raise ValueError("Encoded data differs from the original training prefix")
         temporary.replace(destination)
 
     sizes = np.asarray(lengths)
@@ -54,11 +62,19 @@ def encode_split(source, tokenizer, end_id):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", type=Path, help="Encode just this JSONL file.")
+    args = parser.parse_args()
+    if args.input and args.input.suffix != ".jsonl":
+        parser.error("--input must be a .jsonl file")
     tokenizer = Tokenizer.from_file("tokenizer/tokenizer.json")
     end_id = tokenizer.token_to_id("<|endoftext|>")
     if end_id is None:
         raise ValueError("Tokenizer is missing <|endoftext|>")
     tokenizer.encode_special_tokens = True
+    if args.input:
+        encode_split(args.input, tokenizer, end_id)
+        return
     for split in ("train", "val"):
         encode_split(Path("data") / f"{split}.jsonl", tokenizer, end_id)
 

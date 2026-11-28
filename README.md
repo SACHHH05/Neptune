@@ -296,3 +296,32 @@ The little fox laughed and protected with his tail.
 ```
 
 With the same prompts and sampling settings, the new Timmy continuation keeps Timmy as the main character across several sentences. At step 1,100 it switched to Lily. The later sample still repeats “seek” and produces “seekan.” The key prompt now places the key in a scene with treasure, but drifts to a card and a firework. The fox prompt gives the fox an action and ends after one sentence, where the earlier sample switched to a boy and a frog. “Protected with his tail” leaves the object unclear. These are three short samples at one seed.
+
+## Prepare the nested 100,000-story training set
+
+From the project root, use the existing virtual environment:
+
+```sh
+.venv/bin/python prepare_data.py --split train --count 100000 --revision f54c09fd23315a6f9c86f9dc80f725de7d8f9c64 --output data/train_100k.jsonl
+.venv/bin/python encode_data.py --input data/train_100k.jsonl
+.venv/bin/python verify_100k.py
+```
+
+The source is the official train split of `roneneldan/TinyStories` at revision `f54c09fd23315a6f9c86f9dc80f725de7d8f9c64`. Selection takes the first 100,000 nonblank stories after a streaming shuffle with seed 42 and buffer size 10,000. JSONL preserves each story's original text. The encoder uses the existing tokenizer and little-endian uint16 format. The original no-argument commands still prepare and encode the 10k training and 1k validation splits.
+
+Independent verification parsed all 100,000 records and re-encoded every story, checking each binary ID and exactly one trailing end-of-text ID (0) per record. The new files begin with all 10,000 original JSONL records and all 4,459,126 original binary bytes. The binary contains **22,926,675 tokens**, including **100,000 boundaries**, and occupies **45,853,350 bytes**. Each output is published by rename after its checks. The verifier publishes the local manifest after both full files pass. The data directory is Git-ignored.
+
+Preparation, encoding, and verification all exited with status 0. Parquet pre-buffering was disabled for the streaming read; the earlier Arrow shutdown hang did not recur. If a future preparation process lingers after publication, verify the final file independently and inspect the process before terminating it. Record its actual exit status; a temporary file is incomplete.
+
+Environment: Python 3.13.12, datasets 5.2.0, huggingface-hub 2.5.0, fsspec 2026.9.0, pyarrow 26.0.1, numpy 2.5.5, tokenizers 0.23.3.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `data/train_100k.jsonl` | 92,325,599 | `3fe3f3c6a2fdba2e486446fae5140406802674119129cedce1c1ce5ecded097e` |
+| `data/train_100k.bin` | 45,853,350 | `d558359cd95f57efa0f4babdb6b7cd2228d841552b492153fb38fb27505ec530` |
+| `data/train.jsonl` | 9,038,439 | `65df74f1026fb9498159e46499314b75681d41cddbbea97b28b77bd8c0b4ad45` |
+| `data/train.bin` | 4,459,126 | `7912da80bc8f80869bcc155f79b4278df36f5bc997a4a9c26ab644ea9f0f7a15` |
+| `data/val.jsonl` | 867,156 | `21d77d5084d91233e4d3ecb1c80e14ded68b2954901547d2d2a7825ddcd5430a` |
+| `data/val.bin` | 425,480 | `fc94efa77656325e501266b6d54c6dfee38ca4028e464db9e150cdb6c9ec62d3` |
+| `tokenizer/tokenizer.json` | 265,327 | `403ee540517ffe707f64e4b7a20573aa598d5e06bea2c31d9d852c3637ff9e58` |
+| `data/train_100k.manifest.json` | 1,633 | `e7f9daf029dce795cfa3892f40fcef9dcea639593e133037322fe289419c9c94` |
