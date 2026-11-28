@@ -174,3 +174,68 @@ The little fox. She hadakes a sn to be at the cold on the never the tried Daddy 
 ```
 
 The pilot produces familiar story fragments such as “He was a” and “little girl” and uses sentence punctuation. It also joins pieces into malformed words like “verysakes” and loses track of the subject. The key never plays a role in the second continuation. With the same seed, the first two prompts produce identical closing lines.
+
+## Continue from the pilot checkpoint
+
+The continuation started from the step-100 model weights in `checkpoints/best.pt`. That pilot checkpoint had no optimizer state, so AdamW started fresh. Its moments and internal step counter began at zero. Run from the project root:
+
+```sh
+set -o pipefail
+.venv/bin/python train.py --resume checkpoints/best.pt --steps 1000 | tee checkpoints/extended.log
+```
+
+The MPS run completed 1,000 additional updates (2,048,000 training targets) in 25.93 seconds. Batch size, context length, learning rate, and gradient clipping matched the pilot. The continuation used PyTorch seed 42, NumPy training seed 43, and a separate validation seed of 44. The 16 validation batches were sampled once and reused for all measurements (32,768 target positions per evaluation). Training batch losses and elapsed time were logged every 10 steps.
+
+| Total step | Training batch loss | Fixed validation loss | Elapsed seconds at validation |
+| ---: | ---: | ---: | ---: |
+| 100 | — | 5.232874 | 0.93 |
+| 200 | 4.459042 | 4.761078 | 3.43 |
+| 300 | 4.539418 | 4.536880 | 5.92 |
+| 400 | 4.173836 | 4.392444 | 8.41 |
+| 500 | 4.167492 | 4.277134 | 10.90 |
+| 600 | 4.119591 | 4.165522 | 13.38 |
+| 700 | 4.131229 | 4.080068 | 15.88 |
+| 800 | 4.029799 | 3.988914 | 18.37 |
+| 900 | 3.735644 | 3.913376 | 20.84 |
+| 1000 | 3.990510 | 3.853509 | 23.33 |
+| 1100 | 3.633915 | 3.792907 | 25.82 |
+
+The pilot originally scored 5.211783 on four validation batches. On the new fixed set, the same weights scored 5.232874 before training. The best score was 3.792907 at step 1,100, a decrease of 1.439967 on the same windows. This estimate covers a fixed sample of the validation split, with potentially overlapping windows.
+
+The original checkpoint remains at `checkpoints/best.pt`. The new best is `checkpoints/extended_best.pt`. To continue from it later, pass its path to `--resume` and specify additional updates with `--steps`. The checkpoint stores model weights, AdamW state, step, validation loss, sampling and training settings, the NumPy training generator state, and PyTorch CPU and MPS random states. Validation windows are reconstructed from the saved validation seed using the same data files.
+
+### Samples from step 1,100
+
+These MPS samples use the pilot prompts, seed 42, temperature 0.8, and a 40-new-token limit.
+
+```sh
+.venv/bin/python generate.py --checkpoint checkpoints/extended_best.pt --prompt "Once upon a time" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+Once upon a time, there was a little boy named Timmy with the cold little girl who wanted to be new toy kids. One day, Lily really very cute.
+
+The end. He saw the fire, but
+```
+
+```sh
+.venv/bin/python generate.py --checkpoint checkpoints/extended_best.pt --prompt "Lily found a key" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+Lily found a key, very happy. It is a place with many cold prizegs the frog tried to build. Lily says, "
+
+"What?" Sam says. "We can forget. "Thank you,
+```
+
+```sh
+.venv/bin/python generate.py --checkpoint checkpoints/extended_best.pt --prompt "The little fox" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+The little fox.
+
+The boy smiled and said that also were looking at the frog tried to build. They must not have to the really fun to the room and the end of the park.
+```
+
+Compared with the pilot’s “verysakes” opening, “there was a little boy named Timmy” reads like a story opening. The newer samples also use dialogue and sentence boundaries, but characters and events drift: Timmy gives way to Lily, the key disappears, and the fox gives way to a boy and a frog. Two prompts produce “the frog tried to build.” Three short samples at one seed show specific changes in phrasing and repetition. Broader story quality remains unmeasured.

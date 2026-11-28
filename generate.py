@@ -29,7 +29,8 @@ def generate(model, tokenizer, prompt, max_new_tokens, temperature, device):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Continue a prompt with the Neptune pilot checkpoint.")
+    parser = argparse.ArgumentParser(description="Continue a prompt with a Neptune checkpoint.")
+    parser.add_argument("--checkpoint", default="checkpoints/best.pt")
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--max-new-tokens", type=int, default=40)
     parser.add_argument("--temperature", type=float, default=0.8, help="Use 0 for greedy decoding.")
@@ -41,7 +42,7 @@ def main():
         parser.error("--temperature must be finite and nonnegative")
 
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    checkpoint = torch.load("checkpoints/best.pt", map_location="cpu", weights_only=True)
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     model = NeptuneModel()
     model.load_state_dict(checkpoint["model"])
     model.to(device).eval()

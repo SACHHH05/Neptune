@@ -1,3 +1,4 @@
+import argparse
 import math
 import time
 from pathlib import Path
@@ -25,54 +26,92 @@ def validate(model, batches, step):
     return sum(losses) / len(losses)
 
 
-def main():
+def run(source, steps):
     start = time.perf_counter()
-    torch.manual_seed(42)
-    train_rng = np.random.default_rng(42)
-    val_rng = np.random.default_rng(42)
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    print(f"Device: {device}", flush=True)
-
+    saved = torch.load(source, map_location="cpu", weights_only=True) if source else {}
+    start_step = saved.get("step", 0)
+    settings = saved.get("settings", {
+        "batch_size": 8, "context_length": 256, "lr": 3e-4, "clip": 1.0,
+        "train_seed": 43 if source else 42, "torch_seed": 42,
+        "val_seed": 44 if source else 42, "val_batches": 16 if source else 4,
+        "eval_every": 100 if source else 25,
+    })
+    checkpoint = Path("checkpoints/extended_best.pt" if source else "checkpoints/best.pt")
+    checkpoint.parent.mkdir(exist_ok=True)
+    torch.manual_seed(settings["torch_seed"])
+    train_rng = np.random.default_rng(settings["train_seed"])
+    val_rng = np.random.default_rng(settings["val_seed"])
+    batch_size, length = settings["batch_size"], settings["context_length"]
     train = np.memmap("data/train.bin", dtype=TOKEN_DTYPE, mode="r")
     val = np.memmap("data/val.bin", dtype=TOKEN_DTYPE, mode="r")
-    # Sample once so every validation measures the same next-token predictions.
+    # Rebuild the identical evaluation windows from their dedicated seed.
     val_batches = []
-    for _ in range(4):
-        x, y = sample_batch(val, 8, 256, val_rng)
+    for _ in range(settings["val_batches"]):
+        x, y = sample_batch(val, batch_size, length, val_rng)
         val_batches.append((x.to(device), y.to(device)))
 
     model = NeptuneModel().to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
-    checkpoint = Path("checkpoints/best.pt")
-    checkpoint.parent.mkdir(exist_ok=True)
-    best_loss = math.inf
+    if source:
+        model.load_state_dict(saved["model"])
+    optimizer = torch.optim.AdamW(model.parameters(), lr=settings["lr"])
+    if "optimizer" in saved:
+        optimizer.load_state_dict(saved["optimizer"])
+        train_rng.bit_generator.state = saved["train_rng"]
+        torch.set_rng_state(saved["torch_rng"])
+        if device.type == "mps" and saved["mps_rng"] is not None:
+            torch.mps.set_rng_state(saved["mps_rng"])
+    elif source:
+        print("Fresh AdamW: the pilot checkpoint contains no optimizer state.")
+    print(f"Device: {device}, starting step: {start_step}", flush=True)
 
-    for step in range(101):
-        # Step zero measures the untrained model. Each later step updates it once.
-        if step > 0:
+    best_loss = math.inf
+    for step in range(start_step, start_step + steps + 1):
+        if step > start_step:
             model.train()
-            x, y = sample_batch(train, 8, 256, train_rng)
+            x, y = sample_batch(train, batch_size, length, train_rng)
             optimizer.zero_grad(set_to_none=True)
             loss = checked_loss(model, (x.to(device), y.to(device)), "training", step)
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), settings["clip"], error_if_nonfinite=True)
             optimizer.step()
             if step % 10 == 0:
                 print(f"Step {step}: train {loss.item():.6f}, elapsed {time.perf_counter() - start:.2f}s", flush=True)
 
-        if step % 25 == 0:
+        if step == start_step or step % settings["eval_every"] == 0 or step == start_step + steps:
             val_loss = validate(model, val_batches, step)
-            print(f"Step {step}: validation {val_loss:.6f}", flush=True)
+            print(f"Step {step}: validation {val_loss:.6f}, elapsed {time.perf_counter() - start:.2f}s", flush=True)
             if val_loss < best_loss:
                 best_loss = val_loss
+                state = {
+                    "step": step, "validation_loss": val_loss, "settings": settings,
+                    "model": model.state_dict(), "optimizer": optimizer.state_dict(),
+                    "train_rng": train_rng.bit_generator.state,
+                    "torch_rng": torch.get_rng_state(),
+                    "mps_rng": torch.mps.get_rng_state() if device.type == "mps" else None,
+                }
                 with TemporaryDirectory(dir=checkpoint.parent) as folder:
                     temporary = Path(folder) / checkpoint.name
-                    torch.save({"step": step, "validation_loss": val_loss,
-                                "model": model.state_dict()}, temporary)
+                    torch.save(state, temporary)
                     temporary.replace(checkpoint)
-
     print(f"Best checkpoint: {checkpoint} (validation {best_loss:.6f})")
     print(f"Elapsed: {time.perf_counter() - start:.2f}s")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--resume", type=Path, help="Continue from a local Neptune checkpoint.")
+    parser.add_argument("--steps", type=int, help="Number of additional updates.")
+    args = parser.parse_args()
+    steps = args.steps if args.steps is not None else (1000 if args.resume else 100)
+    if steps < 1:
+        parser.error("--steps must be positive")
+    try:
+        run(args.resume, steps)
+    except RuntimeError as exc:
+        if "out of memory" in str(exc).lower():
+            raise SystemExit(f"Training stopped: device out of memory. {exc}") from exc
+        raise
 
 
 if __name__ == "__main__":
