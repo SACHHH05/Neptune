@@ -112,3 +112,67 @@ These residual additions keep a direct path for the incoming features. Each upda
 Use `logits = model(inputs)` for scores alone. With `logits, loss = model(inputs, targets)`, cross-entropy uses the raw scores and the next-token targets supplied by the batch sampler. The scalar loss averages over all positions in the batch.
 
 Running `.venv/bin/python model.py` on CPU with seed 42 gave input and target shapes of `(2, 16)`, logits of shape `(2, 16, 4096)`, **5,323,264 trainable parameters**, and an initial loss of **8.473360**. All logits and the loss were finite. In evaluation mode, changing the last eight input IDs in both sequences preserved the first eight positions’ logits within numerical tolerance.
+
+## Train the 100-step pilot
+
+Run `.venv/bin/python train.py` from the project root. Each run starts a fresh NeptuneModel on MPS with CPU fallback. PyTorch and the separate NumPy training and validation generators use seed 42. Each of the 100 AdamW updates uses eight random training windows of 256 tokens (204,800 next-token targets across the pilot). The learning rate is fixed at 0.0003, with AdamW betas (0.9, 0.999), epsilon 1e-8, weight decay 0.01, and a maximum gradient norm of 1.0.
+
+Validation averages loss across the same four held-out batches (8,192 targets) before training and after every 25 updates. The script stops on a non-finite loss and saves the weights, step, and loss of the best validation measurement to `checkpoints/best.pt`.
+
+The MPS pilot finished in **5.41 seconds**. Validation loss at steps 0, 25, 50, 75, and 100 was **8.509516**, **6.246758**, **5.724943**, **5.416374**, and **5.211783**, respectively. The best checkpoint came from step 100.
+
+| Step | Training batch loss | Elapsed seconds |
+| ---: | ---: | ---: |
+| 10 | 7.222436 | 3.04 |
+| 20 | 6.560520 | 3.29 |
+| 30 | 6.088209 | 3.59 |
+| 40 | 5.935626 | 3.82 |
+| 50 | 5.622140 | 4.06 |
+| 60 | 5.532213 | 4.36 |
+| 70 | 5.446037 | 4.59 |
+| 80 | 5.358507 | 4.88 |
+| 90 | 5.285094 | 5.11 |
+| 100 | 5.123988 | 5.34 |
+
+## Generate from the pilot checkpoint
+
+Run these commands from the project root with the local `checkpoints/best.pt` and the saved tokenizer. These samples used the step 100 checkpoint on MPS. Each command resets the seed to 42 and samples up to 40 new tokens at temperature 0.8. At each step the model reads the latest 256 tokens of context. Sampling stops when it draws `<|endoftext|>` or reaches the token limit.
+
+```sh
+.venv/bin/python generate.py --prompt "Once upon a time" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+Once upon a time, verysakes. He was a painting un were on the never Lily tried Daddy was a kids the newspaper mom
+But really.
+
+
+The you and said, but the fire,!
+```
+
+```sh
+.venv/bin/python generate.py --prompt "Lily found a key" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+Lily found a key eat. Theakes. He was a but the cold on the never the tried Daddy was a kids the newspaper mom
+But really.
+
+
+The you and said, but the fire,!
+```
+
+```sh
+.venv/bin/python generate.py --prompt "The little fox" --max-new-tokens 40 --temperature 0.8 --seed 42
+```
+
+```text
+The little fox. She hadakes a sn to be at the cold on the never the tried Daddy was a kids and but mom
+
+
+
+
+ impress. She was so standing little girl was a little girl
+```
+
+The pilot produces familiar story fragments such as “He was a” and “little girl” and uses sentence punctuation. It also joins pieces into malformed words like “verysakes” and loses track of the subject. The key never plays a role in the second continuation. With the same seed, the first two prompts produce identical closing lines.
