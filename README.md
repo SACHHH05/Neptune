@@ -186,7 +186,7 @@ set -o pipefail
 
 The MPS run completed 1,000 additional updates (2,048,000 training targets) in 25.93 seconds. Batch size, context length, learning rate, and gradient clipping matched the pilot. The continuation used PyTorch seed 42, NumPy training seed 43, and a separate validation seed of 44. The 16 validation batches were sampled once and reused for all measurements (32,768 target positions per evaluation). Training batch losses and elapsed time were logged every 10 steps.
 
-| Total step | Training batch loss | Fixed validation loss | Elapsed seconds at validation |
+| Total step | Training batch loss | Sampled validation loss (16 fixed batches) | Elapsed seconds at validation |
 | ---: | ---: | ---: | ---: |
 | 100 | — | 5.232874 | 0.93 |
 | 200 | 4.459042 | 4.761078 | 3.43 |
@@ -203,6 +203,12 @@ The MPS run completed 1,000 additional updates (2,048,000 training targets) in 2
 The pilot originally scored 5.211783 on four validation batches. On the new fixed set, the same weights scored 5.232874 before training. The best score was 3.792907 at step 1,100, a decrease of 1.439967 on the same windows. This estimate covers a fixed sample of the validation split, with potentially overlapping windows.
 
 The original checkpoint remains at `checkpoints/best.pt`. The new best is `checkpoints/extended_best.pt`. To continue from it later, pass its path to `--resume` and specify additional updates with `--steps`. The checkpoint stores model weights, AdamW state, step, validation loss, sampling and training settings, the NumPy training generator state, and PyTorch CPU and MPS random states. Validation windows are reconstructed from the saved validation seed using the same data files.
+
+### Full validation stream at step 1,100
+
+A CPU inference pass over `data/val.bin` with `checkpoints/extended_best.pt` gave a mean next-token cross-entropy of **3.787474** across **212,739 targets**. The stream contains 212,740 tokens. Its first token supplies context for the first prediction, and every subsequent token is scored exactly once.
+
+Evaluation used 831 windows of 256 targets, resetting context at each window. The final window used its actual length of three inputs and three shifted targets, without padding. The mean weights each target equally, including those last three. The separate **16-batch sampled measurement** at the same checkpoint was **3.792907** over 32,768 sampled target positions.
 
 ### Samples from step 1,100
 
